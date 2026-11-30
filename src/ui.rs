@@ -20,7 +20,7 @@ pub const BRAND: u32 = 0x16a34a;
 const CLOSE_HOVER: u32 = 0xe81123;
 const TITLE_HEIGHT: f32 = 40.;
 
-/// 로고: 모서리가 둥근 초록 네모에 흰 표(가로줄 셋과 세로줄 하나).
+/// 로고: 모서리가 둥근 초록 네모에 흰 표(머리글 줄과 칸). 앱 아이콘(`assets/onesheet.ico`)과 같다.
 fn logo() -> Div {
     let bar = |x: f32, y: f32, w: f32, h: f32| {
         div()
@@ -37,10 +37,15 @@ fn logo() -> Div {
         .size(px(22.))
         .rounded(px(5.))
         .bg(rgb(BRAND))
-        .child(bar(5., 5.5, 12., 1.5))
-        .child(bar(5., 10.25, 12., 1.5))
-        .child(bar(5., 15., 12., 1.5))
-        .child(bar(9., 5.5, 1.5, 11.))
+        // 머리글 줄
+        .child(bar(4.5, 4.5, 13., 4.))
+        // 가로줄
+        .child(bar(4.5, 12., 13., 1.5))
+        .child(bar(4.5, 16., 13., 1.5))
+        // 세로줄
+        .child(bar(4.5, 8., 1.5, 9.5))
+        .child(bar(10.25, 8., 1.5, 9.5))
+        .child(bar(16., 8., 1.5, 9.5))
 }
 
 /// 최소화, 최대화, 닫기 단추. 누르면 Windows가 처리한다.

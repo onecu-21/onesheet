@@ -3297,14 +3297,21 @@ name = "onesheet"
 version = "0.1.0"
 dependencies = [
  "csv",
+ "embed-resource",
  "encoding_rs",
+ "futures",
  "gpui",
  "gpui_platform",
  "ironcalc",
  "ironcalc_base",
+ "raw-window-handle",
  "roxmltree 0.21.2",
  "serde_json",
  "unicode-segmentation",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-future 0.3.2",
+ "windows-numerics 0.3.1",
  "zip",
 ]
 

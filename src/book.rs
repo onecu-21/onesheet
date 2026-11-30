@@ -14,6 +14,8 @@ pub const LAST_ROW: i32 = 1_048_576;
 pub const LAST_COLUMN: i32 = 16_384;
 /// 한 번에 지우거나 붙여넣을 수 있는 칸 수.
 const RANGE_LIMIT: i64 = 200_000;
+/// 한 번에 색칠할 수 있는 칸 수.
+const FILL_LIMIT: i64 = 20_000;
 const LOCALE: &str = "en";
 const TIMEZONE: &str = "Asia/Seoul";
 const LANGUAGE: &str = "en";
@@ -77,6 +79,8 @@ pub struct Book {
     undone: Vec<u64>,
     next_step: u64,
     saved_step: u64,
+    /// 색을 바꾼 적이 있는지. csv에는 저장되지 않는다.
+    colored: bool,
     /// 화면을 다시 계산해야 할 때마다 늘어난다.
     pub revision: u64,
 }
@@ -136,6 +140,7 @@ impl Book {
             undone: Vec::new(),
             next_step: 1,
             saved_step: 0,
+            colored: false,
             revision: 0,
         }
     }
@@ -304,6 +309,28 @@ impl Book {
         Ok(())
     }
 
+    /// 채우기 색(`0xRRGGBB`)을 바꾼다. `None`이면 색을 지운다.
+    pub fn fill(&mut self, sheet: u32, range: Range, color: Option<u32>) -> Result<(), String> {
+        // 행이나 열 전체를 고르면 데이터가 있는 곳까지만 칠한다.
+        let (rows, columns) = self.extent(sheet);
+        let mut range = range;
+        if range.bottom == LAST_ROW {
+            range.bottom = rows.max(range.top);
+        }
+        if range.right == LAST_COLUMN {
+            range.right = columns.max(range.left);
+        }
+        if range.cells() > FILL_LIMIT {
+            return Err("한 번에 색칠하기에는 범위가 너무 넓습니다".into());
+        }
+        let value = color.map_or_else(String::new, |c| format!("#{c:06X}"));
+        self.model
+            .update_range_style(&Self::area(sheet, range), "fill.color", &value)?;
+        self.colored = true;
+        self.step();
+        Ok(())
+    }
+
     fn select(&mut self, sheet: u32, cursor: (i32, i32), range: Range) -> Result<(), String> {
         self.model.set_selected_sheet(sheet)?;
         self.model.set_selected_cell(cursor.0, cursor.1)?;
@@ -440,6 +467,9 @@ impl Book {
             if converted {
                 notes.push("원래 인코딩에 없는 글자가 있어 UTF-8로 저장했습니다");
             }
+            if self.colored {
+                notes.push("csv에는 색이 저장되지 않습니다");
+            }
             if self.sheets().len() > 1 {
                 notes.push("csv에는 현재 시트만 저장됩니다");
             }
@@ -555,6 +585,35 @@ mod tests {
         assert_eq!(book.text(0, 1, 2), "5");
         assert_eq!(book.text(0, 4, 2), "");
         assert_eq!(book.content(0, 2, 1), "=B1+1");
+    }
+
+    #[test]
+    fn colors_cells_with_undo_and_saves_them() {
+        let mut book = Book::new().unwrap();
+        book.set(0, 1, 1, "색").unwrap();
+        let whole_row = Range::new((1, 1), (1, LAST_COLUMN));
+        book.fill(0, whole_row, Some(0x00b050)).unwrap();
+        let color = |book: &Book| book.color(&book.style(0, 1, 1).fill.color);
+        assert_eq!(color(&book), Some(0x00b050));
+        book.undo().unwrap();
+        assert_eq!(color(&book), None);
+        book.redo().unwrap();
+        let path = temporary("fill.xlsx");
+        book.save(&path, 0).unwrap();
+        let mut again = Book::open(&path).unwrap();
+        assert_eq!(color(&again), Some(0x00b050));
+        again
+            .fill(0, Range::new((3, 3), (4, 4)), Some(0xff0000))
+            .unwrap();
+        again.save(&path, 0).unwrap();
+        let third = Book::open(&path).unwrap();
+        assert_eq!(
+            third.color(&third.style(0, 4, 4).fill.color),
+            Some(0xff0000)
+        );
+        assert_eq!(color(&third), Some(0x00b050));
+        std::fs::remove_file(&path).unwrap();
+        let _ = std::fs::remove_file(temporary("fill.xlsx.bak"));
     }
 
     #[test]

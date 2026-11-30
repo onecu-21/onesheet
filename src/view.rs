@@ -18,12 +18,20 @@ use crate::{
     book::{Book, LAST_COLUMN, LAST_ROW, Range, column_name},
     edit::{Edit, utf16_offset},
     grid::{self, HEADER_HEIGHT, Hit, Layout, Scene},
+    print::{self, page::Sheet},
     ui,
 };
 
 /// 휠을 이만큼 굴리면 한 칸 움직인다.
 const WHEEL_ROW: f32 = 25.;
 const WHEEL_COLUMN: f32 = 60.;
+/// 채우기 색 (진한 색과 옅은 색).
+const STRONG: [u32; 8] = [
+    0xffff00, 0xffc000, 0xff0000, 0x92d050, 0x00b050, 0x00b0f0, 0x0070c0, 0x7030a0,
+];
+const PALE: [u32; 8] = [
+    0xfff2cc, 0xfce4d6, 0xf8cbad, 0xe2efda, 0xc6e0b4, 0xddebf7, 0xd9d2e9, 0xd9d9d9,
+];
 /// 합계를 계산하는 칸 수의 한계.
 const SUMMARY_LIMIT: i64 = 100_000;
 
@@ -81,6 +89,7 @@ commands!(
     "ctrl-shift-s" => SaveAs,
     "ctrl-o" => Open,
     "ctrl-n" => New,
+    "ctrl-p" => Print,
 );
 
 #[derive(Clone, Copy, PartialEq)]
@@ -452,6 +461,48 @@ impl SheetView {
                 self.at.extent = (pasted.bottom, pasted.right);
                 self.status = None;
             }
+            Err(error) => self.status = Some(error.into()),
+        }
+        cx.notify();
+    }
+
+    fn fill(&mut self, color: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.commit(window, cx) {
+            let result = self.book.fill(self.sheet, self.selection(), color);
+            self.report(result, cx);
+        }
+    }
+
+    /// 색 하나를 고르는 작은 네모.
+    fn swatch(color: u32, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        div()
+            .id(("fill", color as usize))
+            .flex_none()
+            .size(px(18.))
+            .rounded(px(3.))
+            .border_1()
+            .border_color(rgb(ui::LINE))
+            .bg(rgb(color))
+            .cursor_pointer()
+            .hover(|s| s.border_color(rgb(ui::ACCENT)))
+            .on_click(cx.listener(move |this, _, window, cx| this.fill(Some(color), window, cx)))
+    }
+
+    fn print(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.commit(window, cx) {
+            return;
+        }
+        match Sheet::new(&self.book, self.sheet) {
+            Ok(sheet) => print::open_dialog(
+                self.file_name(),
+                sheet,
+                window,
+                cx,
+                |this: &mut Self, message, cx| {
+                    this.status = message.map(Into::into);
+                    cx.notify();
+                },
+            ),
             Err(error) => self.status = Some(error.into()),
         }
         cx.notify();
@@ -1123,7 +1174,11 @@ impl Render for SheetView {
             command!("save-as", "다른 이름으로", |this, window, cx| {
                 this.save_as(window, cx)
             }),
+            command!("print-file", "인쇄", |this, window, cx| this
+                .print(window, cx)),
         ];
+        let strong = STRONG.map(|color| Self::swatch(color, cx));
+        let pale = PALE.map(|color| Self::swatch(color, cx));
         let ribbon = ui::ribbon()
             .child(ui::group(
                 "실행 취소",
@@ -1142,6 +1197,22 @@ impl Render for SheetView {
                 ui::row()
                     .child(command!("cut", "잘라내기", |this, _w, cx| this.copy(true, cx)))
                     .child(command!("copy", "복사", |this, _w, cx| this.copy(false, cx))),
+            ))
+            .child(ui::group(
+                "채우기 색",
+                ui::row().gap_1().children(strong).child(command!(
+                    "no-fill",
+                    "색 없음",
+                    |this, window, cx| { this.fill(None, window, cx) }
+                )),
+                ui::row().gap_1().children(pale),
+            ))
+            .child(ui::group(
+                "인쇄",
+                ui::row().child(command!("print", "인쇄", |this, window, cx| {
+                    this.print(window, cx)
+                })),
+                ui::row(),
             ));
 
         macro_rules! actions {
@@ -1214,6 +1285,7 @@ impl Render for SheetView {
             SaveAs => |this, window, cx| this.save_as(window, cx);
             Open => |this, window, cx| this.open_dialog(window, cx);
             New => |_this, _w, cx| cx.defer(|cx| crate::open_window(None, cx));
+            Print => |this, window, cx| this.print(window, cx);
         );
         let summary = self.summary();
         let message = match &self.status {

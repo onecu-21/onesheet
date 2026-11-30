@@ -1,6 +1,6 @@
-//! 저장할 서식의 번호 찾기. 원본에 없는 표시 형식은 `styles.xml`에 덧붙인다.
+//! 저장할 서식의 번호 찾기. 원본에 없는 표시 형식과 채우기 색은 `styles.xml`에 덧붙인다.
 
-use ironcalc_base::types::Style;
+use ironcalc_base::types::{Color, Style};
 
 use super::{child, elements, escape, parse};
 
@@ -36,28 +36,51 @@ impl Styles {
         self.known.iter().find(|(s, _)| s == style).map(|k| k.1)
     }
 
-    /// `style`에 해당하는 번호. 표시 형식만 다른 서식은 새로 만든다.
+    /// `style`에 해당하는 번호. 표시 형식이나 채우기만 다른 서식은 새로 만든다.
     pub fn index(&mut self, style: &Style) -> Result<Option<usize>, String> {
         if let Some(index) = self.find(style) {
             return Ok(Some(index));
         }
-        let base = self.known.iter().find(|(s, _)| {
-            let mut changed = s.clone();
-            changed.num_fmt.clone_from(&style.num_fmt);
-            changed == *style
-        });
-        let Some(&(_, base)) = base else {
+        // 달라진 것이 적은 서식을 바탕으로 삼는다.
+        let base = self
+            .known
+            .iter()
+            .filter(|(s, _)| {
+                let mut changed = s.clone();
+                changed.num_fmt.clone_from(&style.num_fmt);
+                changed.fill.clone_from(&style.fill);
+                changed == *style
+            })
+            .min_by_key(|(s, _)| {
+                u8::from(s.num_fmt != style.num_fmt) + u8::from(s.fill != style.fill)
+            });
+        let Some((base_style, base)) = base else {
             return Ok(None);
         };
-        let index = self.add(base, &style.num_fmt)?;
+        let format = (base_style.num_fmt != style.num_fmt).then_some(style.num_fmt.as_str());
+        let fill = (base_style.fill != style.fill).then_some(&style.fill.color);
+        let index = self.add(*base, format, fill)?;
         self.known.push((style.clone(), index));
         Ok(Some(index))
     }
 
-    /// `base` 서식을 베껴 표시 형식만 바꾼 서식을 더한다.
-    fn add(&mut self, base: usize, format: &str) -> Result<usize, String> {
+    /// `base` 서식을 베껴 주어진 것만 바꾼 서식을 더한다.
+    fn add(
+        &mut self,
+        base: usize,
+        format: Option<&str>,
+        fill: Option<&Color>,
+    ) -> Result<usize, String> {
         let mut xml = self.changed.take().unwrap_or_else(|| self.original.clone());
-        let format_id = format_id(&mut xml, format)?;
+        let mut replaced = Vec::new();
+        if let Some(format) = format {
+            let id = format_id(&mut xml, format)?;
+            replaced.push(("numFmtId", "applyNumberFormat", id));
+        }
+        if let Some(color) = fill {
+            let id = fill_id(&mut xml, color)?;
+            replaced.push(("fillId", "applyFill", id));
+        }
         let document = parse(&xml)?;
         let list = child(document.root_element(), "cellXfs").ok_or("서식 목록이 없습니다")?;
         let formats: Vec<_> = elements(list).collect();
@@ -68,11 +91,15 @@ impl Styles {
             .split(|c: char| c.is_whitespace() || c == '/' || c == '>')
             .next()
             .unwrap_or("xf");
-        let mut element = format!(r#"<{name} numFmtId="{format_id}" applyNumberFormat="1""#);
-        for attribute in source
-            .attributes()
-            .filter(|a| !matches!(a.name(), "numFmtId" | "applyNumberFormat"))
-        {
+        let mut element = format!("<{name}");
+        for (id, apply, value) in &replaced {
+            element.push_str(&format!(r#" {id}="{value}" {apply}="1""#));
+        }
+        for attribute in source.attributes().filter(|a| {
+            !replaced
+                .iter()
+                .any(|(id, apply, _)| a.name() == *id || a.name() == *apply)
+        }) {
             element.push(' ');
             element.push_str(&xml[attribute.range()]);
         }
@@ -104,6 +131,39 @@ impl Styles {
         self.changed = Some(xml);
         Ok(index)
     }
+}
+
+/// 단색 채우기의 번호. 없으면 `fills`에 더한다.
+fn fill_id(xml: &mut String, color: &Color) -> Result<u32, String> {
+    let foreground = match color {
+        // 0번은 언제나 채우기 없음이다.
+        Color::None => return Ok(0),
+        Color::Rgb(rgb) => format!(r#"rgb="FF{}""#, escape(rgb.trim_start_matches('#'))),
+        Color::Theme(index, tint) => format!(r#"theme="{index}" tint="{tint}""#),
+    };
+    let element = format!(
+        r#"<fill><patternFill patternType="solid"><fgColor {foreground}/><bgColor indexed="64"/></patternFill></fill>"#
+    );
+    let document = parse(xml)?;
+    let list = child(document.root_element(), "fills").ok_or("채우기 목록이 없습니다")?;
+    let items: Vec<_> = elements(list).collect();
+    if let Some(found) = items.iter().position(|f| xml[f.range()] == element) {
+        return Ok(found as u32);
+    }
+    let end = items
+        .last()
+        .map(|f| f.range().end)
+        .ok_or("채우기가 없습니다")?;
+    let count = list
+        .attributes()
+        .find(|a| a.name() == "count")
+        .map(|a| a.range());
+    let id = items.len();
+    xml.insert_str(end, &element);
+    if let Some(range) = count {
+        xml.replace_range(range, &format!(r#"count="{}""#, id + 1));
+    }
+    Ok(id as u32)
 }
 
 /// 표시 형식의 번호. 없으면 `numFmts`에 더한다.

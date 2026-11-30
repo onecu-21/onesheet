@@ -14,10 +14,20 @@ ironcalc = "0.9.1"
 ironcalc_base = "0.9.1"
 csv = "1"
 encoding_rs = "0.8"
+futures = "0.3"
+raw-window-handle = "0.6"
 roxmltree = "0.21"
 serde_json = "1"
 unicode-segmentation = "1"
+# 인쇄
+windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Graphics_Printing", "Win32_Foundation", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Imaging", "Win32_Graphics_Printing", "Win32_Storage_Xps_Printing", "Win32_System_Com", "Win32_System_WinRT", "Win32_System_WinRT_Printing", "Win32_UI_Shell"] }
+windows-core = "0.62"
+windows-future = "0.3"
+windows-numerics = "0.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+embed-resource = "3"
 
 # [patch]는 의존성에서 상속되지 않으므로 Zed 루트 Cargo.toml의 것을 옮겨 둔다.
 [patch.crates-io]

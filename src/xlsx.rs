@@ -408,6 +408,13 @@ fn patch_sheet(
                 Some(now) if !unchanged => styles.index(&now.style)?.map(|i| i.to_string()),
                 _ => None,
             };
+            if !unchanged && found.is_none() && state.is_some_and(|s| s.style != Style::default()) {
+                return Err(format!(
+                    "{}{} 칸의 서식을 저장할 수 없습니다",
+                    column_name(at.1),
+                    at.0
+                ));
+            }
             Ok(cell_xml(at, found.as_deref().or(original), state))
         };
 
@@ -679,6 +686,7 @@ impl Package {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ironcalc_base::types::Color;
 
     #[test]
     fn references_and_formulas() {
@@ -802,6 +810,48 @@ mod tests {
         let saved = load(&package.build(&model).unwrap());
         assert_eq!(shown(&saved, 1), shown(&model, 1));
         assert_eq!(shown(&saved, 2), "15%");
+    }
+
+    #[test]
+    fn fill_colors_survive() {
+        use ironcalc_base::expressions::types::Area;
+
+        let bytes = fixture();
+        let model = load(&bytes);
+        let package = Package::new(bytes, &model).unwrap();
+        let mut user = ironcalc_base::UserModel::from_model(model);
+        // 내용이 있는 칸, 수식 칸, 빈 칸에 색을 칠한다.
+        let area = Area {
+            sheet: 0,
+            row: 1,
+            column: 1,
+            width: 3,
+            height: 8,
+        };
+        user.update_range_style(&area, "fill.color", "#FFC000")
+            .unwrap();
+        let saved = package.build(user.get_model()).unwrap();
+        let color = |bytes: &[u8], row, column| {
+            load(bytes)
+                .get_style_for_cell(0, row, column)
+                .unwrap()
+                .fill
+                .color
+        };
+        for (row, column) in [(1, 1), (2, 2), (4, 1), (8, 3)] {
+            assert_eq!(color(&saved, row, column), Color::Rgb("#FFC000".into()));
+        }
+        assert_eq!(part(&saved, "xl/styles.xml").matches("FFFFC000").count(), 1);
+
+        // 색을 지우고 다시 저장한다.
+        let model = load(&saved);
+        let package = Package::new(saved, &model).unwrap();
+        let mut user = ironcalc_base::UserModel::from_model(model);
+        user.update_range_style(&area, "fill.color", "").unwrap();
+        let cleared = package.build(user.get_model()).unwrap();
+        for (row, column) in [(1, 1), (2, 2), (8, 3)] {
+            assert_eq!(color(&cleared, row, column), Color::None);
+        }
     }
 
     #[test]

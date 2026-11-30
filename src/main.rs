@@ -6,6 +6,7 @@ mod csv_file;
 mod edit;
 mod files;
 mod grid;
+mod print;
 mod ui;
 mod view;
 mod xlsx;
@@ -13,10 +14,11 @@ mod xlsx;
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, Bounds, Focusable, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px,
-    size,
+    App, Bounds, Focusable, QuitMode, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    prelude::*, px, size,
 };
 use gpui_platform::application;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use book::Book;
 use view::SheetView;
@@ -66,16 +68,41 @@ fn convert(input: &Path, output: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 인쇄 창의 부모로 쓸 Win32 창 핸들. 얻지 못하면 0.
+pub fn window_handle(window: &Window) -> isize {
+    match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+        Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get(),
+        _ => 0,
+    }
+}
+
+/// `--print-to-pdf 입력 출력`: 창 없이 첫 시트를 PDF로 인쇄한다.
+fn print_to_pdf(input: &Path, output: PathBuf) -> Result<(), String> {
+    let book = Book::open(input)?;
+    let index = book.sheets().first().map_or(0, |s| s.0);
+    let sheet = print::page::Sheet::new(&book, index)?;
+    let name = input
+        .file_name()
+        .map_or_else(|| "OneSheet".into(), |n| n.to_string_lossy().into_owned());
+    futures::executor::block_on(print::save_pdf(name, sheet, output))
+        .map_err(|_| "인쇄가 중단되었습니다".to_string())?
+}
+
 fn main() {
     let mut arguments = std::env::args_os().skip(1).map(PathBuf::from);
     let first = arguments.next();
-    if first.as_deref() == Some(Path::new("--convert")) {
+    let mode = first.as_deref().and_then(Path::to_str);
+    if let Some(mode @ ("--convert" | "--print-to-pdf")) = mode {
         let result = match (arguments.next(), arguments.next()) {
             (Some(input), Some(output)) => {
                 let output = std::path::absolute(&output).unwrap_or(output);
-                convert(&input, &output)
+                if mode == "--convert" {
+                    convert(&input, &output)
+                } else {
+                    print_to_pdf(&input, output)
+                }
             }
-            _ => Err("사용법: onesheet --convert 입력 출력(.xlsx|.csv)".into()),
+            _ => Err("사용법: onesheet --convert|--print-to-pdf 입력 출력".into()),
         };
         if let Err(error) = result {
             eprintln!("{error}");
