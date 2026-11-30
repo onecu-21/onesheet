@@ -1,0 +1,31 @@
+[package]
+name = "onesheet"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+# Zed main 브랜치의 GPUI. 두 크레이트의 rev는 항상 함께 올린다. onedocs와 같게 유지한다.
+gpui = { git = "https://github.com/zed-industries/zed", rev = "11e4141daab052916566e2f617f128b15b5b7d1c", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "11e4141daab052916566e2f617f128b15b5b7d1c", default-features = false }
+# 수식 계산과 xlsx 읽기
+ironcalc = "0.9.1"
+ironcalc_base = "0.9.1"
+csv = "1"
+encoding_rs = "0.8"
+roxmltree = "0.21"
+serde_json = "1"
+unicode-segmentation = "1"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# [patch]는 의존성에서 상속되지 않으므로 Zed 루트 Cargo.toml의 것을 옮겨 둔다.
+[patch.crates-io]
+async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
+
+[profile.dev]
+debug = "limited"
+
+[profile.dev.package]
+gpui = { opt-level = 3 }
+taffy = { opt-level = 3 }
