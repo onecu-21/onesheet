@@ -7,10 +7,11 @@ use std::{
 };
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, EntityInputHandler,
-    FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathPromptOptions, Pixels, Point, PromptLevel, ScrollEvent, SharedString, Stateful,
-    UTF16Selection, Window, actions, canvas, div, point, prelude::*, px, rgb, size,
+    App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementInputHandler,
+    EntityInputHandler, FocusHandle, Focusable, KeyBinding, LongPressEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point, PromptLevel,
+    ScrollEvent, SharedString, Stateful, TouchPhase, UTF16Selection, Window, actions, canvas, div,
+    point, prelude::*, px, rgb, size,
 };
 use ironcalc_base::cell::CellValue;
 
@@ -604,12 +605,20 @@ impl SheetView {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(start) = self.dragging else { return };
+        if self.dragging.is_none() {
+            return;
+        }
         if event.pressed_button != Some(MouseButton::Left) {
             self.dragging = None;
             return;
         }
-        let local = event.position - self.origin;
+        self.drag_to(event.position, cx);
+    }
+
+    /// 끌고 있는 선택을 `position`까지 넓힌다.
+    fn drag_to(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(start) = self.dragging else { return };
+        let local = position - self.origin;
         let (x, y) = (f32::from(local.x), f32::from(local.y));
         // 표 밖으로 끌면 스크롤한다.
         let inside = (
@@ -643,6 +652,26 @@ impl SheetView {
             }
             cx.notify();
         }
+    }
+
+    /// 길게 누른 칸을 고르고, 누른 채 끌면 범위를 넓힌다. 칸이 아니면 거짓.
+    fn touch_select(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        window.focus(&self.focus_handle, cx);
+        let Some(hit @ Hit::Cell(row, column)) = self.mouse_hit(position) else {
+            return false;
+        };
+        if self.editing.is_some() && !self.commit(window, cx) {
+            return false;
+        }
+        self.select_cell(row, column);
+        self.dragging = Some(hit);
+        self.typed(window, cx);
+        true
     }
 
     fn scroll(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
@@ -1159,12 +1188,13 @@ impl Render for SheetView {
         }
         let entity = cx.entity();
 
+        crate::touch::update(window);
         macro_rules! command {
             ($id:literal, $label:literal, |$this:ident, $window:ident, $cx:ident| $body:expr) => {
                 ui::button($id, $label).on_click(cx.listener(|$this, _, $window, $cx| $body))
             };
         }
-        let files = vec![
+        let mut files = vec![
             command!("new", "새 문서", |_this, _w, cx| {
                 cx.defer(|cx| crate::open_window(None, cx))
             }),
@@ -1177,6 +1207,10 @@ impl Render for SheetView {
             command!("print-file", "인쇄", |this, window, cx| this
                 .print(window, cx)),
         ];
+        // 터치 키보드를 보이거나 숨긴다. 마지막 입력이 터치일 때만 둔다.
+        if crate::touch::active() {
+            files.push(ui::keyboard_button());
+        }
         let strong = STRONG.map(|color| Self::swatch(color, cx));
         let pale = PALE.map(|color| Self::swatch(color, cx));
         let ribbon = ui::ribbon()
@@ -1315,6 +1349,7 @@ impl Render for SheetView {
                         canvas(
                             |_, _, _| (),
                             move |bounds, _, window, cx| {
+                                select_with_long_press(&entity, window);
                                 entity.update(cx, |view, cx| view.paint_grid(bounds, window, cx))
                             },
                         )
@@ -1327,6 +1362,38 @@ impl Render for SheetView {
                     .child(ui::status(message)),
             )
     }
+}
+
+/// 길게 누르면 그 칸을 고르고, 누른 채 끌면 범위를 넓힌다. (한 손가락 끌기는 스크롤이다.)
+fn select_with_long_press(entity: &gpui::Entity<SheetView>, window: &mut Window) {
+    let entity = entity.clone();
+    let area = window.content_mask().bounds;
+    window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        match event.phase {
+            TouchPhase::Started if area.contains(&event.start_position) => {
+                let claimed = entity.update(cx, |view, cx| {
+                    view.touch_select(event.start_position, window, cx)
+                });
+                // 가져가야 이어지는 끌기가 스크롤이 되지 않는다.
+                if claimed {
+                    window.prevent_default();
+                }
+            }
+            TouchPhase::Moved => {
+                entity.update(cx, |view, cx| view.drag_to(event.position, cx));
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                entity.update(cx, |view, cx| {
+                    view.dragging = None;
+                    cx.notify();
+                });
+            }
+            TouchPhase::Started => {}
+        }
+    });
 }
 
 #[cfg(test)]

@@ -7,6 +7,7 @@ mod edit;
 mod files;
 mod grid;
 mod print;
+mod touch;
 mod ui;
 mod view;
 mod xlsx;
