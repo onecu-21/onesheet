@@ -1,16 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   onesheet 설치 파일. 현재 사용자에게만 설치하므로 관리자 권한이 필요 없다.
-  빌드: scripts/build-msi.ps1
+  빌드: scripts/build-msi.ps1 (WixToolset.Util.wixext 필요)
+
+  - 이미 설치되어 있으면 같은 UpgradeCode로 덮어 설치(업데이트)한다. 실행 중이면 먼저 닫는다.
+  - Windows 10/11은 프로그램이 기본 앱을 직접 정하는 것을 막는다. 그래서
+    (1) "기본 앱" 설정 목록에 나타나도록 등록하고,
+    (2) 아직 아무도 차지하지 않은 확장자는 onesheet를 기본으로 하고,
+    (3) 처음 설치한 뒤 기본 앱 설정 화면을 열어 준다.
+    사용자가 이미 고른 기본 앱이 있으면 Windows가 그 선택을 우선한다.
 -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package
       Name="onesheet"
       Manufacturer="onesheet"
       Version="$(Version)"
       UpgradeCode="46F88613-D15F-44E3-AECE-7A98872E0975"
       Scope="perUser">
-    <!-- 같은 날 다시 만든 Nightly도 덮어 설치한다. -->
+    <!-- 같은 날 다시 만든 Nightly도 덮어 설치한다. 옛 버전을 지운 뒤 새 버전을 깐다. -->
     <MajorUpgrade
         AllowSameVersionUpgrades="yes"
         DowngradeErrorMessage="A newer version of onesheet is already installed." />
@@ -19,6 +27,18 @@
     <Icon Id="AppIcon.ico" SourceFile="$(Root)\assets\onesheet.ico" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/onecu-21/onesheet" />
+
+    <!-- 실행 중이면 닫아서 파일을 바꿀 수 있게 한다. 저장하지 않은 내용이 있으면 앱이 먼저 묻는다. -->
+    <util:CloseApplication Id="CloseOnesheet" Target="onesheet.exe" CloseMessage="yes"
+                           RebootPrompt="no" />
+
+    <!-- 확장자의 기본 연결이 지금 무엇인지. 비어 있거나 우리 것일 때만 우리가 차지한다. -->
+    <Property Id="DEFAULT_XLSX">
+      <RegistrySearch Id="SearchXlsx" Root="HKCU" Key="Software\Classes\.xlsx" Type="raw" />
+    </Property>
+    <Property Id="DEFAULT_CSV">
+      <RegistrySearch Id="SearchCsv" Root="HKCU" Key="Software\Classes\.csv" Type="raw" />
+    </Property>
 
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
@@ -32,6 +52,9 @@
       <ComponentGroupRef Id="Application" />
       <ComponentRef Id="Shortcuts" />
       <ComponentRef Id="OpenWith" />
+      <ComponentRef Id="Capabilities" />
+      <ComponentRef Id="DefaultXlsx" />
+      <ComponentRef Id="DefaultCsv" />
     </Feature>
 
     <ComponentGroup Id="Application" Directory="INSTALLFOLDER">
@@ -57,7 +80,7 @@
                 Target="[INSTALLFOLDER]onesheet.exe" WorkingDirectory="INSTALLFOLDER" />
     </Component>
 
-    <!-- "연결 프로그램" 목록에만 더한다. 기본 앱은 바꾸지 않는다. -->
+    <!-- 파일 형식별 연결 정보와 "연결 프로그램" 목록. -->
     <Component Id="OpenWith" Directory="INSTALLFOLDER" Guid="4DFABF7B-D3B4-4F22-AC4A-391E99C4CBDA">
       <RegistryValue Root="HKCU" Key="Software\onesheet" Name="OpenWith"
                      Type="integer" Value="1" KeyPath="yes" />
@@ -79,5 +102,38 @@
       <RegistryValue Root="HKCU" Key="Software\Classes\.csv\OpenWithProgids"
                      Name="onesheet.csv" Type="string" Value="" />
     </Component>
+
+    <!-- Windows 설정의 "기본 앱" 목록에 onesheet가 나타나게 한다. -->
+    <Component Id="Capabilities" Directory="INSTALLFOLDER" Guid="9A3C51D2-7E40-4B6A-8D15-C2F0B7E4A961">
+      <RegistryKey Root="HKCU" Key="Software\onesheet\Capabilities" ForceDeleteOnUninstall="yes">
+        <RegistryValue Name="ApplicationName" Type="string" Value="onesheet" KeyPath="yes" />
+        <RegistryValue Name="ApplicationDescription" Type="string"
+                       Value="View and edit xlsx and csv spreadsheets" />
+        <RegistryValue Key="FileAssociations" Name=".xlsx" Type="string" Value="onesheet.xlsx" />
+        <RegistryValue Key="FileAssociations" Name=".csv" Type="string" Value="onesheet.csv" />
+      </RegistryKey>
+      <RegistryValue Root="HKCU" Key="Software\RegisteredApplications" Name="onesheet"
+                     Type="string" Value="Software\onesheet\Capabilities" />
+    </Component>
+
+    <!-- 아직 다른 프로그램이 차지하지 않은 확장자(또는 이미 우리 것인 확장자)는 기본으로 한다. -->
+    <Component Id="DefaultXlsx" Directory="INSTALLFOLDER" Guid="E1B8F2A4-35C7-4D90-A6B3-5F8C0D2E7A14"
+               Condition="NOT DEFAULT_XLSX OR DEFAULT_XLSX = &quot;onesheet.xlsx&quot;">
+      <RegistryValue Root="HKCU" Key="Software\Classes\.xlsx" Type="string"
+                     Value="onesheet.xlsx" KeyPath="yes" />
+    </Component>
+    <Component Id="DefaultCsv" Directory="INSTALLFOLDER" Guid="5C7D9E31-A2F4-4B68-93E0-1B6A8F4D2C57"
+               Condition="NOT DEFAULT_CSV OR DEFAULT_CSV = &quot;onesheet.csv&quot;">
+      <RegistryValue Root="HKCU" Key="Software\Classes\.csv" Type="string"
+                     Value="onesheet.csv" KeyPath="yes" />
+    </Component>
+
+    <!-- 처음 설치한 뒤(업데이트는 제외) 화면이 있을 때만 기본 앱 설정을 열어 준다. -->
+    <CustomAction Id="OpenDefaultApps" Directory="WindowsFolder" Return="asyncNoWait"
+                  ExeCommand="explorer.exe &quot;ms-settings:defaultapps?registeredAppUser=onesheet&quot;" />
+    <InstallExecuteSequence>
+      <Custom Action="OpenDefaultApps" After="InstallFinalize"
+              Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 3" />
+    </InstallExecuteSequence>
   </Package>
 </Wix>
